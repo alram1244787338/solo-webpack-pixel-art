@@ -241,7 +241,7 @@ class PixelCanvas {
     this._drawGrid();
 
     if (oldData) {
-      this.mainCtx.putImageData(oldData, 0, 0);
+      this.putImageData(oldData);
     }
 
     this._emitEvent('zoom', { zoom: this.zoom });
