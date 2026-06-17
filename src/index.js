@@ -155,6 +155,9 @@ class PixelArtEditor {
       {
         gridSize: this.currentGridSize,
         onActiveLayerChange: () => {
+          if (this.selectionManager) {
+            this.selectionManager.clearSelection();
+          }
           this._renderActiveLayerToCanvas();
           this._updateStatus();
         },

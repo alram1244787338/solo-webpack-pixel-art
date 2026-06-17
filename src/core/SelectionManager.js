@@ -136,8 +136,9 @@ class SelectionManager {
     this.isDraggingContent = true;
     this.dragStartPos = { ...coord };
     this._originalSelection = { ...this.selection };
+    this._lastRenderedSelection = { ...this.selection };
     this._clipboardBeforeMove = this._copySelectionData();
-    this._clearSelectionPixels();
+    this._clearSelectionPixelsAt(this._originalSelection);
     this.onAction('start');
   }
 
@@ -147,24 +148,57 @@ class SelectionManager {
     const dx = coord.x - this.dragStartPos.x;
     const dy = coord.y - this.dragStartPos.y;
 
-    this.selection = {
-      x: this._originalSelection.x + dx,
-      y: this._originalSelection.y + dy,
+    const gridSize = this.canvas.getCanvasSize();
+    let newX = this._originalSelection.x + dx;
+    let newY = this._originalSelection.y + dy;
+    newX = Math.max(0, Math.min(gridSize - this._originalSelection.width, newX));
+    newY = Math.max(0, Math.min(gridSize - this._originalSelection.height, newY));
+
+    const newSelection = {
+      x: newX,
+      y: newY,
       width: this._originalSelection.width,
       height: this._originalSelection.height
     };
 
+    this._clearSelectionPixelsAt(this._lastRenderedSelection);
+
+    this.selection = newSelection;
+    this._lastRenderedSelection = { ...newSelection };
+
     this._updateOverlay();
-    this._renderDragContent(dx, dy);
+    this._renderDragContentAt(newSelection);
     this.onSelectionChange(this.selection, this.selectionType);
   }
 
   endDragContent(coord) {
     if (!this.isDraggingContent) return;
 
+    const dx = coord.x - this.dragStartPos.x;
+    const dy = coord.y - this.dragStartPos.y;
+
+    const gridSize = this.canvas.getCanvasSize();
+    let finalX = this._originalSelection.x + dx;
+    let finalY = this._originalSelection.y + dy;
+    finalX = Math.max(0, Math.min(gridSize - this._originalSelection.width, finalX));
+    finalY = Math.max(0, Math.min(gridSize - this._originalSelection.height, finalY));
+
+    const finalSelection = {
+      x: finalX,
+      y: finalY,
+      width: this._originalSelection.width,
+      height: this._originalSelection.height
+    };
+
+    this._clearSelectionPixelsAt(this._lastRenderedSelection);
+
+    this.selection = finalSelection;
+    this._renderDragContentAt(finalSelection);
+
     this.isDraggingContent = false;
     this.dragStartPos = null;
     this._originalSelection = null;
+    this._lastRenderedSelection = null;
     this._clipboardBeforeMove = null;
 
     this._updateOverlay();
@@ -385,12 +419,12 @@ class SelectionManager {
         for (let x = 0; x < this.selection.width; x++) {
           const srcIdx = (y * this.selection.width + x) * 4;
           const alpha = data[srcIdx + 3];
+          const canvasX = this.selection.x + x;
+          const canvasY = this.selection.y + y;
 
-          if (alpha > 0) {
-            const px = this.selection.x + x;
-            const py = this.selection.y + y;
+          if (alpha > 0 && this._isPixelInSelection(canvasX, canvasY)) {
             const color = `rgb(${data[srcIdx]}, ${data[srcIdx + 1]}, ${data[srcIdx + 2]})`;
-            this.canvas.setPixel(px, py, color);
+            this.canvas.setPixel(canvasX, canvasY, color);
           }
         }
       }
@@ -400,6 +434,34 @@ class SelectionManager {
     this._updateOverlay();
     this.onSelectionChange(this.selection, this.selectionType);
     this.onAction('end');
+  }
+
+  _isPixelInSelection(px, py, selection = this.selection, type = this.selectionType) {
+    if (!selection) return false;
+
+    const { x, y, width, height } = selection;
+    const localX = px - x;
+    const localY = py - y;
+
+    if (localX < 0 || localX >= width || localY < 0 || localY >= height) {
+      return false;
+    }
+
+    if (type === 'circle') {
+      const centerX = (width - 1) / 2;
+      const centerY = (height - 1) / 2;
+      const radiusX = width / 2;
+      const radiusY = height / 2;
+
+      if (radiusX <= 0 || radiusY <= 0) return false;
+
+      const dx = localX - centerX;
+      const dy = localY - centerY;
+      const normalized = (dx * dx) / (radiusX * radiusX) + (dy * dy) / (radiusY * radiusY);
+      return normalized <= 1.0;
+    }
+
+    return true;
   }
 
   _copySelectionData() {
@@ -413,10 +475,11 @@ class SelectionManager {
       for (let px = 0; px < width; px++) {
         const canvasX = x + px;
         const canvasY = y + py;
+        const destIdx = (py * width + px) * 4;
 
-        if (canvasX >= 0 && canvasX < gridSize && canvasY >= 0 && canvasY < gridSize) {
+        if (this._isPixelInSelection(canvasX, canvasY) &&
+            canvasX >= 0 && canvasX < gridSize && canvasY >= 0 && canvasY < gridSize) {
           const color = this.canvas.getPixel(canvasX, canvasY);
-          const destIdx = (py * width + px) * 4;
 
           if (color) {
             const r = parseInt(color.slice(1, 3), 16);
@@ -429,6 +492,8 @@ class SelectionManager {
           } else {
             data[destIdx + 3] = 0;
           }
+        } else {
+          data[destIdx + 3] = 0;
         }
       }
     }
@@ -437,37 +502,47 @@ class SelectionManager {
   }
 
   _clearSelectionPixels() {
-    if (!this.hasSelection() || !this.canvas) return;
+    this._clearSelectionPixelsAt(this.selection);
+  }
 
-    const { x, y, width, height } = this.selection;
+  _clearSelectionPixelsAt(selection) {
+    if (!selection || !this.canvas) return;
+
+    const { x, y, width, height } = selection;
     const gridSize = this.canvas.getCanvasSize();
+    let changed = false;
 
     for (let py = 0; py < height; py++) {
       for (let px = 0; px < width; px++) {
         const canvasX = x + px;
         const canvasY = y + py;
 
-        if (canvasX >= 0 && canvasX < gridSize && canvasY >= 0 && canvasY < gridSize) {
+        if (this._isPixelInSelection(canvasX, canvasY, selection) &&
+            canvasX >= 0 && canvasX < gridSize && canvasY >= 0 && canvasY < gridSize) {
           this.canvas.setPixel(canvasX, canvasY, null);
+          changed = true;
         }
       }
     }
 
-    this._syncActiveLayerFromCanvas();
+    if (changed) {
+      this._syncActiveLayerFromCanvas();
+    }
   }
 
-  _renderDragContent(dx, dy) {
-    if (!this._clipboardBeforeMove || !this.canvas || !this.selection) return;
+  _renderDragContentAt(selection) {
+    if (!this._clipboardBeforeMove || !this.canvas || !selection) return;
 
     const gridSize = this.canvas.getCanvasSize();
-    const { width, height, x, y } = this.selection;
+    const { width, height, x, y } = selection;
 
     for (let py = 0; py < height; py++) {
       for (let px = 0; px < width; px++) {
         const canvasX = x + px;
         const canvasY = y + py;
 
-        if (canvasX >= 0 && canvasX < gridSize && canvasY >= 0 && canvasY < gridSize) {
+        if (this._isPixelInSelection(canvasX, canvasY, selection) &&
+            canvasX >= 0 && canvasX < gridSize && canvasY >= 0 && canvasY < gridSize) {
           const srcIdx = (py * width + px) * 4;
           const alpha = this._clipboardBeforeMove[srcIdx + 3];
 
@@ -484,6 +559,10 @@ class SelectionManager {
     this._syncActiveLayerFromCanvas();
   }
 
+  _renderDragContent(dx, dy) {
+    this._renderDragContentAt(this.selection);
+  }
+
   _syncActiveLayerFromCanvas() {
     if (!this.layerManager || !this.canvas) return;
 
@@ -496,10 +575,7 @@ class SelectionManager {
 
   _isCoordInSelection(coord) {
     if (!this.hasSelection()) return false;
-
-    const { x, y, width, height } = this.selection;
-    return coord.x >= x && coord.x < x + width &&
-           coord.y >= y && coord.y < y + height;
+    return this._isPixelInSelection(coord.x, coord.y);
   }
 
   _updateOverlay() {
