@@ -5,6 +5,7 @@ import ToolManager from './core/ToolManager';
 import HistoryManager from './core/HistoryManager';
 import LayerManager from './core/LayerManager';
 import IOManager from './core/IOManager';
+import SelectionManager from './core/SelectionManager';
 
 class PixelArtEditor {
   constructor(container) {
@@ -98,8 +99,8 @@ class PixelArtEditor {
         gridSize: this.currentGridSize,
         zoom: 20,
         currentColor: '#000000',
-        onCanvasReady: () => {
-          this._updateZoomInfo();
+        onCanvasReady: (canvas) => {
+          this._updateZoomInfo(canvas);
         }
       }
     );
@@ -121,6 +122,11 @@ class PixelArtEditor {
         palette: this.palette,
         defaultTool: 'brush',
         onToolChange: (tool) => {
+          if (tool !== 'rect-select' && tool !== 'circle-select') {
+            if (this.selectionManager) {
+              this.selectionManager.clearSelection();
+            }
+          }
           this._updateStatus();
         },
         onAction: (phase) => {
@@ -177,23 +183,69 @@ class PixelArtEditor {
         onShowToast: (msg, type) => this._showToast(msg, type)
       }
     );
+
+    this.selectionManager = new SelectionManager(
+      document.getElementById('tools-container'),
+      {
+        canvas: this.canvas,
+        layerManager: this.layerManager,
+        onSelectionChange: () => {
+          this._updateStatus();
+        },
+        onAction: (phase) => {
+          if (phase === 'start') {
+            this._startAction('选区操作');
+          } else if (phase === 'end') {
+            this._endAction();
+          }
+        },
+        onShowToast: (msg, type) => this._showToast(msg, type)
+      }
+    );
+
+    this.selectionManager.setCanvas(this.canvas);
   }
 
   _bindCanvasEvents() {
     this.canvas.on('mousedown', (coord) => {
-      if (this._isValidCoord(coord)) {
-        this.toolManager.handleMouseDown(coord);
+      if (!this._isValidCoord(coord)) return;
+
+      const currentTool = this.toolManager.getTool();
+      if (currentTool === 'rect-select' || currentTool === 'circle-select') {
+        this.selectionManager.setSelectionType(
+          currentTool === 'rect-select' ? 'rect' : 'circle'
+        );
+        this.selectionManager.handleMouseDown(coord);
+        return;
       }
+
+      if (this.selectionManager.hasSelection()) {
+        this.selectionManager.clearSelection();
+      }
+
+      this.toolManager.handleMouseDown(coord);
     });
 
     this.canvas.on('mousemove', (coord) => {
       this._updateCoord(coord);
-      if (this._isValidCoord(coord)) {
-        this.toolManager.handleMouseMove(coord);
+      if (!this._isValidCoord(coord)) return;
+
+      const currentTool = this.toolManager.getTool();
+      if (currentTool === 'rect-select' || currentTool === 'circle-select') {
+        this.selectionManager.handleMouseMove(coord);
+        return;
       }
+
+      this.toolManager.handleMouseMove(coord);
     });
 
     this.canvas.on('mouseup', (coord) => {
+      const currentTool = this.toolManager.getTool();
+      if (currentTool === 'rect-select' || currentTool === 'circle-select') {
+        this.selectionManager.handleMouseUp(coord);
+        return;
+      }
+
       this.toolManager.handleMouseUp(coord);
     });
 
@@ -203,6 +255,9 @@ class PixelArtEditor {
 
     this.canvas.on('zoom', () => {
       this._updateZoomInfo();
+      if (this.selectionManager.hasSelection()) {
+        this.selectionManager._updateOverlay();
+      }
     });
   }
 
@@ -258,6 +313,13 @@ class PixelArtEditor {
     });
 
     document.addEventListener('keydown', (e) => {
+      const currentTool = this.toolManager.getTool();
+      const isSelectionTool = currentTool === 'rect-select' || currentTool === 'circle-select';
+
+      if (isSelectionTool && this.selectionManager.handleKeyDown(e)) {
+        return;
+      }
+
       if (e.ctrlKey || e.metaKey) {
         if (e.key === 'z' && !e.shiftKey) {
           e.preventDefault();
@@ -268,6 +330,15 @@ class PixelArtEditor {
         } else if (e.key === 's') {
           e.preventDefault();
           this.ioManager.exportPNG();
+        } else if (e.key === 'c' && this.selectionManager.hasSelection()) {
+          e.preventDefault();
+          this.selectionManager.copySelection();
+        } else if (e.key === 'x' && this.selectionManager.hasSelection()) {
+          e.preventDefault();
+          this.selectionManager.cutSelection();
+        } else if (e.key === 'v' && this.selectionManager.clipboardData) {
+          e.preventDefault();
+          this.selectionManager.pasteSelection();
         }
       } else {
         const toolMap = {
@@ -275,12 +346,30 @@ class PixelArtEditor {
           'e': 'eraser',
           'g': 'fill',
           'p': 'picker',
+          'm': 'rect-select',
           'r': 'rect',
           'o': 'circle',
           'l': 'line'
         };
         if (toolMap[e.key.toLowerCase()]) {
           this.toolManager.setTool(toolMap[e.key.toLowerCase()]);
+          if (toolMap[e.key.toLowerCase()] === 'rect-select' ||
+              toolMap[e.key.toLowerCase()] === 'circle-select') {
+            this.selectionManager.setSelectionType(
+              toolMap[e.key.toLowerCase()] === 'rect-select' ? 'rect' : 'circle'
+            );
+          }
+        }
+
+        if ((e.key === 'Delete' || e.key === 'Backspace') && this.selectionManager.hasSelection()) {
+          e.preventDefault();
+          this.selectionManager.deleteSelection();
+        }
+
+        if (e.key === 'Escape') {
+          if (this.selectionManager.hasSelection()) {
+            this.selectionManager.clearSelection();
+          }
         }
       }
     });
@@ -304,8 +393,11 @@ class PixelArtEditor {
     this.canvas.setZoom(zoom);
   }
 
-  _updateZoomInfo() {
-    const zoom = this.canvas.getZoom();
+  _updateZoomInfo(canvasInstance = null) {
+    const canvas = canvasInstance || this.canvas;
+    if (!canvas) return;
+
+    const zoom = canvas.getZoom();
     const percent = Math.round((zoom / 20) * 100);
     const el = document.getElementById('zoom-info');
     if (el) el.textContent = `${percent}%`;
@@ -328,19 +420,33 @@ class PixelArtEditor {
     document.getElementById('status-size').textContent =
       `${this.currentGridSize}×${this.currentGridSize}`;
 
-    const toolNames = {
-      'brush': '画笔', 'eraser': '橡皮', 'fill': '油漆桶',
-      'picker': '取色器', 'rect': '矩形', 'circle': '圆形',
-      'line': '直线', 'rect-fill': '填充矩形'
-    };
-    document.getElementById('status-tool').textContent =
-      toolNames[this.toolManager.getTool()] || '-';
+    if (this.toolManager) {
+      const toolNames = {
+        'brush': '画笔', 'eraser': '橡皮', 'fill': '油漆桶',
+        'picker': '取色器', 'rect-select': '矩形选区', 'circle-select': '圆形选区',
+        'rect': '矩形', 'circle': '圆形', 'line': '直线', 'rect-fill': '填充矩形'
+      };
+      document.getElementById('status-tool').textContent =
+        toolNames[this.toolManager.getTool()] || '-';
+    }
 
-    document.getElementById('status-layers').textContent =
-      this.layerManager.getAllLayers().length;
+    if (this.layerManager) {
+      document.getElementById('status-layers').textContent =
+        this.layerManager.getAllLayers().length;
+    }
 
-    const totalHistory = this.historyManager.undoStack.length;
-    document.getElementById('status-history').textContent = totalHistory;
+    if (this.historyManager) {
+      const totalHistory = this.historyManager.undoStack.length;
+      document.getElementById('status-history').textContent = totalHistory;
+    }
+
+    if (this.selectionManager && this.selectionManager.hasSelection()) {
+      const sel = this.selectionManager.getSelection();
+      const statusCoord = document.getElementById('status-coord');
+      if (statusCoord) {
+        statusCoord.textContent = `选区: ${sel.width}×${sel.height}`;
+      }
+    }
   }
 
   _renderInitialLayer() {
@@ -348,6 +454,7 @@ class PixelArtEditor {
   }
 
   _renderActiveLayerToCanvas() {
+    if (!this.layerManager) return;
     const activeLayer = this.layerManager.getActiveLayer();
     if (!activeLayer) return;
 
@@ -355,6 +462,7 @@ class PixelArtEditor {
   }
 
   _syncActiveLayerFromCanvas() {
+    if (!this.layerManager) return;
     const activeLayer = this.layerManager.getActiveLayer();
     if (!activeLayer) return;
 

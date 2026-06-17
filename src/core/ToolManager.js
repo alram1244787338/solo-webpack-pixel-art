@@ -18,8 +18,10 @@ class ToolManager {
       { id: 'eraser', name: '橡皮', icon: '🧽' },
       { id: 'fill', name: '油漆桶', icon: '🪣' },
       { id: 'picker', name: '取色器', icon: '💧' },
-      { id: 'rect', name: '矩形选区', icon: '⬛' },
-      { id: 'circle', name: '圆形选区', icon: '⚫' },
+      { id: 'rect-select', name: '矩形选区', icon: '⬜' },
+      { id: 'circle-select', name: '圆形选区', icon: '⭕' },
+      { id: 'rect', name: '矩形', icon: '⬛' },
+      { id: 'circle', name: '圆形', icon: '⚫' },
       { id: 'line', name: '直线', icon: '📏' },
       { id: 'rect-fill', name: '填充矩形', icon: '🟦' }
     ];

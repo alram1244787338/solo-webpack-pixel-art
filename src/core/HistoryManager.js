@@ -63,10 +63,11 @@ class HistoryManager {
       timestamp: Date.now()
     });
 
-    if (this.undoStack.length > this.maxHistory + 1) {
+    this.currentIndex = this.undoStack.length - 1;
+
+    if (this.undoStack.length > this.maxHistory) {
       this.undoStack.shift();
-    } else {
-      this.currentIndex++;
+      this.currentIndex--;
     }
 
     this._updateButtons();

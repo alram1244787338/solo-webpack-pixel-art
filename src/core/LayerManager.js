@@ -353,11 +353,59 @@ class LayerManager {
       const info = document.createElement('div');
       info.className = 'layer-info';
 
+      const nameLabel = document.createElement('div');
+      nameLabel.className = 'layer-name-label';
+      nameLabel.textContent = layer.name;
+      nameLabel.title = '双击重命名';
+      nameLabel.style.cssText = 'font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;';
+
       const nameInput = document.createElement('input');
       nameInput.type = 'text';
       nameInput.value = layer.name;
-      nameInput.addEventListener('change', (e) => {
-        this.renameLayer(layer.id, e.target.value);
+      nameInput.style.display = 'none';
+      nameInput.style.cssText = 'width:100%;background:var(--bg-secondary);border:1px solid var(--accent);color:var(--text-primary);font-size:13px;padding:4px 6px;border-radius:4px;outline:none;';
+
+      const startRename = () => {
+        nameLabel.style.display = 'none';
+        nameInput.style.display = 'block';
+        nameInput.focus();
+        nameInput.select();
+      };
+
+      const finishRename = (save) => {
+        if (save) {
+          const newName = nameInput.value.trim() || layer.name;
+          if (newName !== layer.name) {
+            this.renameLayer(layer.id, newName);
+          }
+        } else {
+          nameInput.value = layer.name;
+        }
+        nameLabel.style.display = 'block';
+        nameInput.style.display = 'none';
+      };
+
+      nameLabel.addEventListener('dblclick', (e) => {
+        e.stopPropagation();
+        startRename();
+      });
+
+      nameInput.addEventListener('blur', () => {
+        finishRename(true);
+      });
+
+      nameInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          finishRename(true);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          finishRename(false);
+        }
+      });
+
+      nameInput.addEventListener('click', (e) => {
+        e.stopPropagation();
       });
 
       const opacityWrap = document.createElement('div');
@@ -378,6 +426,7 @@ class LayerManager {
 
       opacityWrap.appendChild(opacityInput);
       opacityWrap.appendChild(opacityValue);
+      info.appendChild(nameLabel);
       info.appendChild(nameInput);
       info.appendChild(opacityWrap);
 
